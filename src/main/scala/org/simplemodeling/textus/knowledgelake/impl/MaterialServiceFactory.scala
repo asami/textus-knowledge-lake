@@ -1,6 +1,8 @@
 package org.simplemodeling.textus.knowledgelake.impl
 
 import cats.syntax.all.*
+import io.circe.{Json, parser}
+import org.goldenport.record.io.RecordEncoder
 import java.util.Locale
 import org.goldenport.{Consequence, ConsequenceT}
 import org.goldenport.bag.{Bag, BagBackend, BinaryBag}
@@ -23,11 +25,18 @@ import org.simplemodeling.model.datatype.EntityId
  * @since   Oct. 21, 2026
  *  version Oct. 28, 2026
  *  version Nov.  6, 2026
- * @version Nov. 12, 2026
+ *  version Nov. 12, 2026
+ * @version Nov. 27, 2026
  */
 private[knowledgelake] final class MaterialServiceFactory extends KnowledgeLakeComponent.MaterialServiceFactory {
   import KnowledgeLakeComponent.MaterialService.*
   import MaterialServiceFactory.*
+  override def createPrepareMaterialActionCall(core: ActionCall.Core, action: MaterialPreparationCommand): PrepareMaterialActionCall =
+    PrepareMaterialCall(core, action)
+  override def createGetMaterialPreparationActionCall(core: ActionCall.Core, action: MaterialPreparationQuery): GetMaterialPreparationActionCall =
+    GetMaterialPreparationCall(core, action)
+  override def createCompleteMaterialPreparationActionCall(core: ActionCall.Core,
+    action: MaterialPreparationCompletionCommand): CompleteMaterialPreparationActionCall = CompleteMaterialPreparationCall(core, action)
   override def createSearchMaterialsActionCall(core: ActionCall.Core, action: MaterialSearchQuery): SearchMaterialsActionCall =
     SearchCall(core, action)
   override def createGetMaterialActionCall(core: ActionCall.Core, action: MaterialSelectionQuery): GetMaterialActionCall =
@@ -44,6 +53,61 @@ private[knowledgelake] final class MaterialServiceFactory extends KnowledgeLakeC
 
 private[knowledgelake] object MaterialServiceFactory {
   import KnowledgeLakeComponent.MaterialService.*
+
+  private trait PreparationSource extends MaterialPreparationSupport {
+    protected def observe_PreparationSource(record: MaterialRegistrationRecord, resourceId: String): ExecUowM[Json] = for {
+      original <- exec_from(record.document.contribution.originals.find(_.resourceId == resourceId)
+        .fold[Consequence[MaterialOriginalContribution]](Consequence.resourceNotFound("Material original was not found"))(Consequence.success))
+      evidence <- if (record.document.references.isDefined) for {
+        configuration <- exec_from(_local_configuration(core).fold[Consequence[MaterialReferenceStorage]](
+          Consequence.serviceUnavailable("Material source binding is unavailable"))(Consequence.success))
+        observed <- observe_referenced_original(record.document, resourceId, configuration)
+        _ <- exec_from(if (observed._2.bytes.isEmpty) Consequence.resourceNotFound("Material original is unavailable")
+          else if (MaterialContentIntegrity.compare(Some(observed._1.baseline), observed._2.bytes) !=
+            MaterialContentIntegrity.Comparison.Matched || observed._2.stability == FileSourceStability.Changed)
+              Consequence.operationConflict("materialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("original-changed")))
+          else Consequence.unit)
+      } yield Json.fromFields(Vector("contentState" -> Json.fromString("matched"), "sourceIdentity" -> Json.fromString("unknown"),
+        "readStability" -> Json.fromString("unknown"), "limitation" -> Json.fromString(
+          "Complete original matched the registered byte baseline; source identity and stable reading remain unknown.")) ++
+        observed._2.before.map(value => "before" -> MaterialReferencedOriginal.Version(value.size, value.modifiedMillis, value.createdMillis).json) ++
+        observed._2.after.map(value => "after" -> MaterialReferencedOriginal.Version(value.size, value.modifiedMillis, value.createdMillis).json))
+      else for {
+        selected <- exec_from(_registered_resource(core, record, resourceId))
+        _ <- exec_from(_connection_configured(core, "Material original connection is unavailable"))
+        credentials <- exec_from(GoogleDriveCredentials.managedConnectionC(selected._1.storage.connectionid))
+        store <- exec_from(GoogleDriveFileStore.createC(selected._2, credentials))
+        observation <- MaterialEvidenceObservation.observe(record.document.location.urn, selected._1, store)
+        json <- exec_from(parser.parse(RecordEncoder.json(observation)).fold(
+          _ => Consequence.resourceInvalid("Invalid Material source observation"), Consequence.success))
+      } yield json
+    } yield Json.obj("mediaType" -> Json.fromString(original.mediaType), "byteLength" -> Json.fromLong(original.byteLength),
+      "observation" -> evidence)
+  }
+  private final case class PrepareMaterialCall(core: ActionCall.Core, override val action: MaterialPreparationCommand)
+      extends PrepareMaterialActionCall with PreparationSource {
+    protected def build_Program: ExecUowM[OperationResponse] = for {
+      _ <- exec_from(_registration_mode(core))
+      query <- exec_from(dto.MaterialPreparationCommand.createC(action.request.toRecord))
+      result <- prepare_material(query.requestId, query.selection)
+    } yield OperationResponse.RecordResponse(result)
+  }
+  private final case class GetMaterialPreparationCall(core: ActionCall.Core, override val action: MaterialPreparationQuery)
+      extends GetMaterialPreparationActionCall with PreparationSource {
+    protected def build_Program: ExecUowM[OperationResponse] = for {
+      _ <- exec_from(_registration_mode(core))
+      query <- exec_from(dto.MaterialPreparationQuery.createC(action.request.toRecord))
+      result <- get_material_preparation(query.preparedMaterialId)
+    } yield OperationResponse.RecordResponse(result)
+  }
+  private final case class CompleteMaterialPreparationCall(core: ActionCall.Core, override val action: MaterialPreparationCompletionCommand)
+      extends CompleteMaterialPreparationActionCall with PreparationSource {
+    protected def build_Program: ExecUowM[OperationResponse] = for {
+      _ <- exec_from(_registration_mode(core))
+      query <- exec_from(dto.MaterialPreparationCompletionCommand.createC(action.request.toRecord))
+      result <- complete_material_preparation(query.preparedMaterialId, query.revision, query.completion)
+    } yield OperationResponse.RecordResponse(result)
+  }
 
   private def _registration_mode(core: ActionCall.Core): Consequence[Unit] = _mode(core).flatMap {
     case MaterialReferenceRuntime.Mode.Registered => Consequence.unit

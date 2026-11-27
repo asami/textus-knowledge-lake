@@ -395,6 +395,135 @@ CommandAction
 
 MaterialRegistrationResult
 
+#### prepareMaterial
+
+##### TYPE
+
+COMMAND
+
+##### ACCESS
+
+###### POLICY
+
+authenticated_only
+
+##### SUMMARY
+
+Retain an authorized ordered located preparation request.
+
+##### DESCRIPTION
+
+Accept an explicit requestId and textus.located-material-selection/1 selection. Resolve the exact registered Material and original under the caller, then observe it through the existing owning read boundary. Native claim-or-load retains one caller/request identity; changed intent or source fails. No processor or unverified source returns durable unavailable; an admitted completion contract returns pending with a native ProcessingRun identity, without claiming execution. No original is written. See docs/spec/located-material-preparation-v1.md.
+
+##### INPUT
+
+###### VALUE
+
+####### MaterialPreparationCommand
+
+######## EXTENDS
+
+CommandAction
+
+######## ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| requestId | string | 1 |
+| selection | json | 1 |
+
+##### OUTPUT
+
+###### TYPE
+
+MaterialPreparationResult
+
+#### getMaterialPreparation
+
+##### TYPE
+
+QUERY
+
+##### ACCESS
+
+###### POLICY
+
+authenticated_only
+
+##### SUMMARY
+
+Reopen the caller-authorized located preparation and actual readiness.
+
+##### DESCRIPTION
+
+Load the native PreparedMaterial and reauthorize its exact original under the same caller. Reobserve the original and refuse changed/unavailable sources without modifying either record or original. Return the stored lifecycle, ordered correspondence and actual optional processing evidence. Reading never schedules processing. See docs/spec/located-material-preparation-v1.md.
+
+##### INPUT
+
+###### VALUE
+
+####### MaterialPreparationQuery
+
+######## EXTENDS
+
+QueryAction
+
+######## ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| preparedMaterialId | string | 1 |
+
+##### OUTPUT
+
+###### TYPE
+
+MaterialPreparationResult
+
+#### completeMaterialPreparation
+
+##### TYPE
+
+COMMAND
+
+##### ACCESS
+
+###### POLICY
+
+authenticated_only
+
+##### SUMMARY
+
+Accept exact located evidence from the admitted processing owner.
+
+##### DESCRIPTION
+
+Require the host-admitted completion subject and ordinary native read/write authorization of the PreparedMaterial and original. Match the exact pending revision, processing owner, native ProcessingRun and source observation. Validate actual page bounds and ordered location/evidence correspondence before native optimistic update. Generic requesting clients cannot promote readiness. Missing capability, imported analysis, preview and raw inspection cannot become ready. See docs/spec/located-material-preparation-v1.md.
+
+##### INPUT
+
+###### VALUE
+
+####### MaterialPreparationCompletionCommand
+
+######## EXTENDS
+
+CommandAction
+
+######## ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| preparedMaterialId | string | 1 |
+| revision | long | 1 |
+| completion | json | 1 |
+
+##### OUTPUT
+
+###### TYPE
+
+MaterialPreparationResult
+
 ## MaterialDelivery
 
 ### SUMMARY
@@ -946,3 +1075,11 @@ MaterialDeliverySnapshot
 | mediaType | string | 1 |
 | byteLength | long | 1 |
 | nextOffset | long | 1 |
+
+## MaterialPreparationResult
+
+### Attribute
+
+| name | type | multiplicity |
+|------|------|--------------|
+| preparation | json | 1 |

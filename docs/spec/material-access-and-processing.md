@@ -1,7 +1,19 @@
 # Material access and processing component contract
 
-Status: agreed direction; public operation bindings and implementation pending
+Status: access implemented; located preparation binding authored, validation and acceptance pending
 Decision date: 2026-10-21
+
+## Located preparation binding — 2026-11-27
+
+[Located Material preparation v1](located-material-preparation-v1.md) binds
+explicit ordered page/region requests, durable PreparedMaterial and native
+ProcessingRun correlation, trusted owner completion and public reopening to the
+existing Material service and CNCF Entity datastore. Absent processing capability
+and unverified sources remain unavailable; admitted requests remain pending until
+validated producer evidence is durably completed. This owner-completion binding
+performs no OpenClaw dispatch and does not qualify a live capable provider.
+Existing registration, ordinary reads and Workbench interpretation boundaries
+remain as described below.
 
 ## Mobile delivery configuration amendment — 2026-10-24
 
@@ -86,7 +98,7 @@ CNCF/provider policies, without inventing a new token or expiry system here.
 
 ## Processing and lifecycle
 
-Use the existing CNCF continuation facilities for OpenClaw registration,
+For OpenClaw-driven processing, use the existing CNCF continuation facilities for registration,
 delegated work, result submission and resumption. Bind the actual protocol
 before implementation; no ad hoc polling/continuation framework is authorized.
 TKL owns processing facts, preparation outputs and provenance. Workbench owns
