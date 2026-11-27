@@ -3,6 +3,9 @@ package org.simplemodeling.textus.knowledgelake.material
 import java.nio.charset.StandardCharsets
 import scala.util.Using
 import io.circe.{Json, parser}
+import org.goldenport.cncf.cli.RunMode
+import org.goldenport.cncf.protocol.OperationResponseFormatter
+import org.goldenport.protocol.{Property, Request, Response}
 import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.Consequence
 import org.simplemodeling.model.datatype.EntityId
@@ -55,9 +58,27 @@ private[material] object MaterialPreparationFixture {
   def peer(database: Database): HttpPeer = new HttpPeer(database, originalBodies = bodies,
     sourceMediaType = "application/pdf", observedVersion = Some("1"))
   def preparation(result: Consequence[OperationResponse]): Json = result.TAKE match {
-    case OperationResponse.RecordResponse(record) => record.getAny("preparation").collect { case value: Json => value }
-      .getOrElse(throw new AssertionError("Typed preparation JSON is required"))
-    case _ => throw new AssertionError("Public preparation record is required")
+    case response @ OperationResponse.Json(payload) =>
+      val request = Request.ofOperation("materialPreparation").copy(properties = List(
+        Property("textus.output.format", "json", None), Property("textus.output.shape", "data", None)))
+      val rendered = OperationResponseFormatter.toResponse(request, response, RunMode.Server) match {
+        case Response.Json(text) => parser.parse(text).fold(error => throw new AssertionError(error.message), identity)
+        case other => throw new AssertionError("Native JSON formatter returned " + other)
+      }
+      if (rendered != payload) throw new AssertionError("Native JSON formatter changed the preparation representation")
+      val envelope = rendered.asObject.getOrElse(throw new AssertionError("Preparation envelope must be an object"))
+      if (envelope.keys.toVector != Vector("preparation")) throw new AssertionError("Exact preparation envelope is required")
+      val value = envelope("preparation").get
+      val cursor = value.hcursor
+      if (!value.isObject || cursor.get[String]("schema").toOption != Some("textus.located-material-preparation/1") ||
+        cursor.get[String]("preparedMaterialId").toOption.isEmpty || cursor.get[Long]("revision").toOption.isEmpty ||
+        cursor.get[String]("requestId").toOption.isEmpty || cursor.get[String]("state").toOption.isEmpty ||
+        cursor.get[Boolean]("ready").toOption.isEmpty || !cursor.downField("selection").focus.exists(_.isObject) ||
+        !cursor.downField("selection").downField("locations").focus.exists(_.isArray) ||
+        !cursor.downField("sourceObservation").focus.exists(_.isObject))
+        throw new AssertionError("Native preparation fields have incorrect JSON shapes")
+      value
+    case _ => throw new AssertionError("Native JSON preparation response is required")
   }
   def register(session: Session, peer: HttpPeer, document: Json = contribution): String = {
     val created = MaterialReferenceFixture.record(session.query("createMaterialRegistration",

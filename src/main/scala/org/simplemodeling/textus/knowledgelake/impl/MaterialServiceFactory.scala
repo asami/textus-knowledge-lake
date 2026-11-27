@@ -90,7 +90,7 @@ private[knowledgelake] object MaterialServiceFactory {
       _ <- exec_from(_registration_mode(core))
       query <- exec_from(dto.MaterialPreparationCommand.createC(action.request.toRecord))
       result <- prepare_material(query.requestId, query.selection)
-    } yield OperationResponse.RecordResponse(result)
+    } yield OperationResponse.Json(result)
   }
   private final case class GetMaterialPreparationCall(core: ActionCall.Core, override val action: MaterialPreparationQuery)
       extends GetMaterialPreparationActionCall with PreparationSource {
@@ -98,7 +98,7 @@ private[knowledgelake] object MaterialServiceFactory {
       _ <- exec_from(_registration_mode(core))
       query <- exec_from(dto.MaterialPreparationQuery.createC(action.request.toRecord))
       result <- get_material_preparation(query.preparedMaterialId)
-    } yield OperationResponse.RecordResponse(result)
+    } yield OperationResponse.Json(result)
   }
   private final case class CompleteMaterialPreparationCall(core: ActionCall.Core, override val action: MaterialPreparationCompletionCommand)
       extends CompleteMaterialPreparationActionCall with PreparationSource {
@@ -106,7 +106,7 @@ private[knowledgelake] object MaterialServiceFactory {
       _ <- exec_from(_registration_mode(core))
       query <- exec_from(dto.MaterialPreparationCompletionCommand.createC(action.request.toRecord))
       result <- complete_material_preparation(query.preparedMaterialId, query.revision, query.completion)
-    } yield OperationResponse.RecordResponse(result)
+    } yield OperationResponse.Json(result)
   }
 
   private def _registration_mode(core: ActionCall.Core): Consequence[Unit] = _mode(core).flatMap {

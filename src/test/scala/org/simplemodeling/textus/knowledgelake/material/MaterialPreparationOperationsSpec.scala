@@ -124,6 +124,8 @@ final class MaterialPreparationOperationsSpec extends AnyWordSpec with Matchers 
             val result = preparation(producer.query("completeMaterialPreparation", completionFields(pending),
               session = Some("foreign-session"), driver = Some(provider)))
             Then("only validated located evidence becomes ready at the next native revision")
+            result shouldBe pending.mapObject(_.add("state", Json.fromString("ready"))
+              .add("ready", Json.fromBoolean(true)).add("revision", Json.fromLong(2L)).add("completion", valid))
             result.hcursor.get[String]("state").toOption shouldBe Some("ready")
             result.hcursor.get[Long]("revision").toOption shouldBe Some(2L)
             result.hcursor.get[Boolean]("ready").toOption shouldBe Some(true)

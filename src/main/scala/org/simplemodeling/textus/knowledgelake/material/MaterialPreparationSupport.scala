@@ -7,7 +7,6 @@ import org.goldenport.cncf.entity.{EntityPersistent, EntityPersistentCreate, Ent
 import org.goldenport.cncf.security.SecuritySubject
 import org.goldenport.cncf.unitofwork.ExecUowM
 import org.goldenport.observation.Descriptor
-import org.goldenport.record.Record
 import org.simplemodeling.model.datatype.EntityId
 
 /* Native persistence and authorized source observations; no original write program.
@@ -49,7 +48,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
         else Consequence.success(original.mediaType)
       }
 
-  protected final def prepare_material(requestId: String, selection: Json): ExecUowM[Record] = {
+  protected final def prepare_material(requestId: String, selection: Json): ExecUowM[Json] = {
     given EntityPersistentCreate[MaterialPreparationDraft] = MaterialPreparationEntity.createPersistent
     given EntityPersistent[MaterialPreparationRecord] = MaterialPreparationEntity.persistent
     for {
@@ -74,7 +73,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     } yield preparation_projection(loaded)
   }
 
-  protected final def get_material_preparation(preparedMaterialId: String): ExecUowM[Record] = for {
+  protected final def get_material_preparation(preparedMaterialId: String): ExecUowM[Json] = for {
     subject <- exec_from(preparation_subject())
     loaded <- _load(preparedMaterialId)
     document = loaded.entity.document
@@ -87,7 +86,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     _ <- exec_from(if (observation == document.sourceObservation) Consequence.unit else _conflict("source-observation-changed"))
   } yield preparation_projection(loaded)
 
-  protected final def complete_material_preparation(preparedMaterialId: String, revision: Long, completion: Json): ExecUowM[Record] = {
+  protected final def complete_material_preparation(preparedMaterialId: String, revision: Long, completion: Json): ExecUowM[Json] = {
     given EntityPersistent[MaterialPreparationRecord] = MaterialPreparationEntity.persistent
     for {
       subject <- exec_from(preparation_subject())
@@ -112,7 +111,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     } yield preparation_projection(saved)
   }
 
-  protected final def preparation_projection(snapshot: EntitySnapshot[MaterialPreparationRecord]): Record = {
+  protected final def preparation_projection(snapshot: EntitySnapshot[MaterialPreparationRecord]): Json = {
     val document = snapshot.entity.document
     val result = Json.fromFields(Vector("schema" -> Json.fromString("textus.located-material-preparation/1"),
       "preparedMaterialId" -> Json.fromString(snapshot.entity.id.value), "revision" -> Json.fromLong(snapshot.revision.value),
@@ -123,6 +122,6 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
       Option.when(document.processingOwner.isEmpty)("reason" -> Json.fromString(
         if (document.sourceObservation.hcursor.downField("observation").get[String]("retrievalState").toOption.contains("unverified"))
           "source-unverified" else "processing-capability-unavailable")))
-    Record.data("preparation" -> result)
+    Json.obj("preparation" -> result)
   }
 }
