@@ -18,6 +18,79 @@ import org.goldenport.cncf.datastore.DataStore
 private[material] object MaterialPreparationFixture {
   import MaterialRegistrationPersistenceFixture.*
   import MaterialRegistrationOperationsFixture.{replace, sourceKeys, HttpPeer}
+  val workerConfiguration: String = Json.obj("schema" -> Json.fromString("textus.material-preparation-worker/1"),
+    "capability" -> Json.fromString("controlled-located-worker"), "destinationWorkspace" -> Json.fromString("prepared")).noSpaces
+  val workerPngBase64: String = {
+    val image = new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB)
+    val output = new java.io.ByteArrayOutputStream
+    javax.imageio.ImageIO.write(image, "png", output)
+    java.util.Base64.getEncoder.encodeToString(output.toByteArray)
+  }
+  def workerOutput(locations: Vector[Json], pageCount: Int): Json = Json.obj(
+    "schema" -> Json.fromString("textus.located-preparation-worker-output/1"), "pageCount" -> Json.fromInt(pageCount),
+    "engine" -> Json.fromString("controlled portable peer"), "profile" -> Json.fromString("controlled, not Apple/live qualification"),
+    "units" -> Json.fromValues(locations.map(value => Json.obj("location" -> value,
+      "pngBase64" -> Json.fromString(workerPngBase64), "ocrReadings" -> Json.arr(Json.obj(
+        "text" -> Json.fromString("8650 / 9650; R-7 / R-1"), "uncertainty" -> Json.fromString("controlled, unreviewed")))))))
+  def installWorkerPeer(session: Session, result: org.goldenport.cncf.processexecution.ProcessExecutionResult):
+      org.goldenport.cncf.processexecution.ProcessExecutionTestProfile = {
+    import org.goldenport.cncf.processexecution.*
+    import org.goldenport.cncf.context.{ExecutionContext, ScopeContext, ScopeKind}
+    val capability = ProcessCapabilityId.parseC("controlled-located-worker").TAKE
+    val profile = ProcessExecutionTestProfile(Map(capability -> result))
+    val limits = ProcessExecutionLimits(Some(1000), Some(120000), Some(1000),
+      Some(MaterialPreparationWorker.maximumInputBytes.toLong), Some(MaterialPreparationWorker.maximumOutputBytes.toLong),
+      Some(65536), Some(10), Some(1024), Some(1), Some(1), Some(1))
+    val definition = ProcessProgramDefinition.fromRuntimeC(capability, "controlled-worker", "controlled-unopened-location",
+      Vector.empty, ProcessArgumentPolicy(Vector.empty, Set.empty), limits, Set.empty).TAKE
+    val admission = ProcessExecutionAdmission.createC(ProcessExecutionPolicy.createC(Vector(definition)).TAKE,
+      Vector(ProcessExecutionGrant(capability))).TAKE
+    val parent = session.component.scopeContext
+    session.component.withScopeContext(ScopeContext(ScopeKind.Runtime, "controlled-located-worker", Some(parent),
+      ExecutionContext.create().observability, processexecutiondriveroption = Some(profile.driver),
+      processexecutionadmissionoption = Some(admission)))
+    profile
+  }
+  def workerReceipt(prepared: Json, pageCount: Int = 3): org.goldenport.cncf.processexecution.ProcessExecutionResult = {
+    import org.goldenport.cncf.processexecution.*
+    val text = workerOutput(prepared.hcursor.downField("selection").get[Vector[Json]]("locations").toOption.get,
+      pageCount).noSpaces.getBytes(StandardCharsets.UTF_8).toVector
+    ProcessExecutionResult(ProcessExecutionTermination.Exited(0), ProcessExecutionCapture(text, text.size.toLong, false),
+      ProcessExecutionCapture(Vector.empty, 0, false), Vector.empty, 1, "controlled-worker")
+  }
+  def localWorkerParameters: Map[String, String] = Map(
+    MaterialReferenceRuntime.modeKey.name -> "registered", MaterialPreparationProcessor.configurationKey.name -> processor(principal),
+    MaterialPreparationWorker.configurationKey.name -> workerConfiguration,
+    MaterialReferenceStorage.configurationKey.name -> Json.obj("schema" -> Json.fromString("textus.material-local-reference/1"),
+      "id" -> Json.fromString("controlled-worker-source"), "allowedSubjects" -> Json.arr(Json.fromString(principal)),
+      "lake" -> Json.fromString(lake), "logicalParent" -> Json.fromString(logicalParent),
+      "destinationWorkspace" -> Json.fromString("metadata"), "maximumBytes" -> Json.fromInt(40000000),
+      "bindings" -> Json.arr(Json.obj("id" -> Json.fromString("original"), "workspace" -> Json.fromString("source"),
+        "path" -> Json.fromString("original.pdf")))).noSpaces)
+  def localWorkerContribution: Json = Json.obj("schema" -> Json.fromString("textus.material-contribution/1"),
+    "title" -> Json.fromString("Controlled local PDF"), "createdAt" -> Json.fromString("2026-11-28"),
+    "classifications" -> Json.arr(), "provenance" -> Json.obj(), "documents" -> Json.arr(),
+    "originals" -> Json.arr(Json.obj("resourceId" -> Json.fromString("detail"), "role" -> Json.fromString("original"),
+      "mediaType" -> Json.fromString("application/pdf"), "byteLength" -> Json.fromInt(pdf.size),
+      "sourceReference" -> Json.obj("schema" -> Json.fromString("textus.material-source-binding/1"),
+        "bindingId" -> Json.fromString("original"), "workspace" -> Json.fromString("source"), "path" -> Json.fromString("original.pdf")))))
+  def localWorkerPlan(source: java.nio.file.Path, metadata: java.nio.file.Path, prepared: java.nio.file.Path)(
+    directory: java.nio.file.Path): Map[String, String] = {
+    val owner = org.simplemodeling.textus.knowledgelake.KnowledgeLakeComponent.componentId.name
+    val workspaces = Vector("source" -> source, "metadata" -> metadata, "prepared" -> prepared)
+    val plan = Json.obj("schema" -> Json.fromString("cncf.runtime-process-execution.v3"),
+      "programs" -> Json.arr(), "grants" -> Json.arr(), "sbtPrograms" -> Json.arr(), "gitPrograms" -> Json.arr(),
+      "workspaces" -> Json.fromValues(workspaces.map { case (id, path) => Json.obj(
+        "identity" -> Json.fromString(id), "root" -> Json.fromString(path.toString)) }),
+      "workspaceGrants" -> Json.fromValues(workspaces.map { case (id, _) => Json.obj("componentId" -> Json.fromString(owner),
+        "workspaceId" -> Json.fromString(id), "access" -> Json.fromString(if (id == "source") "read-only" else "manage")) }))
+    val path = directory.resolve(".textus/config.json")
+    val existing = parser.parse(java.nio.file.Files.readString(path, StandardCharsets.UTF_8)).toOption.get
+    java.nio.file.Files.writeString(path, existing.mapObject(_.add(
+      org.goldenport.cncf.config.CncfConfigurationParameterCatalog.SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY,
+      Json.fromString(plan.noSpaces))).noSpaces, StandardCharsets.UTF_8)
+    Map.empty
+  }
   val table: String = DataStore.CollectionId.EntityStore(MaterialPreparationEntity.collectionId).collectionName
   val processorOwner: String = "controlled-pdf-producer"
 

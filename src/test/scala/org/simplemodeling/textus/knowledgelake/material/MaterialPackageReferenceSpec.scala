@@ -102,7 +102,8 @@ final class MaterialPackageReferenceSpec extends AnyWordSpec with Matchers with 
             "createMaterialRegistration", "getMaterialRegistration", "materializeMaterial",
             "getDestination", "prepare", "findForRequest", "get", "uploadOriginal", "finalize",
             "prepareOriginalTransfer", "confirmOriginalTransfer", "reconcile",
-            "prepareMaterial", "getMaterialPreparation", "completeMaterialPreparation")
+            "prepareMaterial", "getMaterialPreparation", "completeMaterialPreparation",
+            "runMaterialPreparation", "readPreparedEvidence")
           session.component._material_reference_mode shouldBe MaterialReferenceRuntime.Mode.Packages
           session.component.materialCatalog shouldBe None
           session.component._material_package_catalog should not be empty

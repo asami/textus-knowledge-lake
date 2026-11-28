@@ -20,6 +20,84 @@ final class MaterialPreparationOperationsSpec extends AnyWordSpec with Matchers 
   import MaterialPreparationFixture.*
 
   "Located Material preparation" should {
+    "execute the local worker through ordinary public dispatch and reopen owning PNG evidence" in {
+      Given("a controlled read-only PDF workspace, separate metadata and prepared workspaces, and a scoped process peer")
+      val root = java.nio.file.Files.createTempDirectory("located-worker-controlled-")
+      val source = java.nio.file.Files.createDirectory(root.resolve("source"))
+      val metadata = java.nio.file.Files.createDirectory(root.resolve("metadata"))
+      val derived = java.nio.file.Files.createDirectory(root.resolve("prepared"))
+      val original = source.resolve("original.pdf")
+      java.nio.file.Files.write(original, pdf.toArray)
+      try withDatabase(native_container) { database =>
+        createTable(database)
+        val pending = withSession(database, localWorkerParameters, prepare = localWorkerPlan(source, metadata, derived)) { session =>
+          val created = MaterialReferenceFixture.record(session.query("createMaterialRegistration", Vector("contribution" -> localWorkerContribution)))
+          val registrationid = created.getString("registrationId").orElse(created.getString("registration_id")).get
+          val registered = MaterialReferenceFixture.record(session.query("materializeMaterial", Vector("registrationId" -> registrationid)))
+          val reference = registered.getString("materialRef").orElse(registered.getString("material_ref")).get
+          val requested = preparation(session.query("prepareMaterial", fields(reference)))
+          val peer = installWorkerPeer(session, workerReceipt(requested))
+          When("an ordinary foreign caller attempts execution, followed by the admitted completion subject")
+          val arguments = selector(requested) :+ ("revision" -> requested.hcursor.get[Long]("revision").toOption.get)
+          session.query("runMaterialPreparation", arguments, session = Some("foreign-session")).isFaillure shouldBe true
+          peer.driver.executions shouldBe empty
+          val result = preparation(session.query("runMaterialPreparation", arguments))
+          Then("the canonical v1 completion contains ordered controlled evidence and one real ProcessExec intent")
+          result.hcursor.get[Boolean]("ready").toOption shouldBe Some(true)
+          result.hcursor.downField("completion").get[Vector[Json]]("units").toOption.get
+            .flatMap(_.hcursor.downField("location").focus) shouldBe selection(reference).hcursor.get[Vector[Json]]("locations").toOption.get
+          peer.driver.executions should have size 1
+          session.query("runMaterialPreparation", arguments).isFaillure shouldBe true
+          peer.driver.executions should have size 1
+          java.nio.file.Files.readAllBytes(original).toVector shouldBe pdf
+          result
+        }
+        Given("a fresh native runtime reopening the exact SQL and prepared workspace")
+        withSession(database, localWorkerParameters, prepare = localWorkerPlan(source, metadata, derived)) { reopened =>
+          When("the owner reads its ready result and the owned evidence reference")
+          preparation(reopened.query("getMaterialPreparation", selector(pending))) shouldBe pending
+          val reference = pending.hcursor.downField("completion").get[Vector[Json]]("units").toOption.get.head
+            .hcursor.get[Vector[String]]("visualReferences").toOption.get.head
+          val evidencefields = selector(pending) :+ ("evidenceRef" -> reference)
+          val result = reopened.query("readPreparedEvidence", evidencefields).TAKE
+          Then("the owning operation serves actual stored PNG while foreign callers and unowned references are denied")
+          result match {
+            case org.goldenport.protocol.operation.OperationResponse.Http(response: org.goldenport.http.HttpResponse.Binary) =>
+              scala.util.Using.resource(response.bag.openInputStream())(_.readAllBytes().toVector) shouldBe
+                java.util.Base64.getDecoder.decode(workerPngBase64).toVector
+            case other => fail("Expected PNG response, got " + other)
+          }
+          val bundlepath = MaterialPreparationWorker.path(pending.hcursor.get[String]("processingRunId").toOption.get).TAKE
+          val physical = derived.resolve(bundlepath.value)
+          val stored = java.nio.file.Files.readString(physical)
+          val malformed = io.circe.parser.parse(stored).toOption.get.mapObject { fields =>
+            fields.add("units", Json.fromValues(fields("units").get.asArray.get.zipWithIndex.map { case (unit, index) =>
+              if (index == 0) unit.mapObject(_.add("pngBase64", Json.fromString("iVBORw0KGgo=")))
+              else unit
+            }))
+          }
+          java.nio.file.Files.writeString(physical, malformed.noSpaces)
+          reopened.query("readPreparedEvidence", evidencefields).isFaillure shouldBe true
+          val mismatch = io.circe.parser.parse(stored).toOption.get.mapObject { fields =>
+            fields.add("completion", Json.obj())
+          }
+          java.nio.file.Files.writeString(physical, mismatch.noSpaces)
+          reopened.query("readPreparedEvidence", evidencefields).isFaillure shouldBe true
+          java.nio.file.Files.writeString(physical, stored)
+          reopened.query("readPreparedEvidence", evidencefields, session = Some("foreign-session")).isFaillure shouldBe true
+          reopened.query("readPreparedEvidence", selector(pending) :+ ("evidenceRef" -> "unowned")).isFaillure shouldBe true
+          java.nio.file.Files.write(original, Vector[Byte](1, 2, 3).toArray)
+          reopened.query("getMaterialPreparation", selector(pending)).isFaillure shouldBe true
+          reopened.query("readPreparedEvidence", evidencefields).isFaillure shouldBe true
+        }
+      } finally {
+        import scala.jdk.CollectionConverters.*
+        scala.util.Using.resource(java.nio.file.Files.walk(root)) { paths =>
+          paths.iterator.asScala.toVector.sortBy(_.getNameCount).reverse.foreach(java.nio.file.Files.deleteIfExists)
+        }
+      }
+    }
+
     "retain truthful capability availability" which {
       "persist unavailable without a run and reopen the same request without original writes" in {
         Given("a registered controlled PDF, ordinary SQL and no admitted completion processor")

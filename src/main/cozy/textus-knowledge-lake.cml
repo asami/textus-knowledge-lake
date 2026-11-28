@@ -524,6 +524,92 @@ CommandAction
 
 MaterialPreparationResult
 
+#### runMaterialPreparation
+
+##### TYPE
+
+COMMAND
+
+##### ACCESS
+
+###### POLICY
+
+authenticated_only
+
+##### SUMMARY
+
+Run the retained pending preparation under the configured completion subject and ordinary native/source permissions.
+
+##### DESCRIPTION
+
+See docs/spec/located-material-preparation-v1.md for bounded execution, evidence storage and reconciliation. No original write or permission grant is implied.
+
+##### INPUT
+
+###### VALUE
+
+####### MaterialPreparationRunCommand
+
+######## EXTENDS
+
+CommandAction
+
+######## ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| preparedMaterialId | string | 1 |
+| revision | long | 1 |
+
+##### OUTPUT
+
+###### TYPE
+
+MaterialPreparationResult
+
+#### readPreparedEvidence
+
+##### TYPE
+
+QUERY
+
+##### ACCESS
+
+###### POLICY
+
+authenticated_only
+
+##### SUMMARY
+
+Read an actual ready PNG reference under the requesting owner and normal source/workspace permissions.
+
+##### DESCRIPTION
+
+See docs/spec/located-material-preparation-v1.md for bounded execution, evidence storage and reconciliation. No original write or permission grant is implied.
+
+##### INPUT
+
+###### VALUE
+
+####### MaterialPreparedEvidenceQuery
+
+######## EXTENDS
+
+QueryAction
+
+######## ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| preparedMaterialId | string | 1 |
+| evidenceRef | string | 1 |
+
+##### OUTPUT
+
+###### TYPE
+
+MaterialOriginalResult
+
 ## MaterialDelivery
 
 ### SUMMARY

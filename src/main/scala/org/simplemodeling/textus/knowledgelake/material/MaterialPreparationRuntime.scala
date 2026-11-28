@@ -32,6 +32,8 @@ private[knowledgelake] object MaterialPreparationProcessor {
 
 private[knowledgelake] trait MaterialPreparationRuntime extends Component {
   self: MaterialReferenceRuntime =>
+  private var _preparation_worker: Option[MaterialPreparationWorkerConfiguration] = None
+  private[knowledgelake] final def _material_preparation_worker = _preparation_worker
   private var _preparation_processor: Option[MaterialPreparationProcessor] = None
   private[knowledgelake] final def _material_preparation_processor: Option[MaterialPreparationProcessor] = _preparation_processor
 
@@ -43,6 +45,12 @@ private[knowledgelake] trait MaterialPreparationRuntime extends Component {
       case Some(text) if _material_reference_mode == MaterialReferenceRuntime.Mode.Registered =>
         MaterialPreparationProcessor.parseC(text).map(Some(_))
       case Some(_) => Consequence.configurationInvalid("Material preparation requires registered mode")
+    }
+    workerconfig <- initializationParameters.resolve(MaterialPreparationWorker.configurationKey)
+    worker <- workerconfig.value match {
+      case None => Consequence.success(Option.empty[MaterialPreparationWorkerConfiguration])
+      case Some(text) if processor.nonEmpty => MaterialPreparationWorker.configurationC(text).map(Some(_))
+      case Some(_) => Consequence.configurationInvalid("Preparation worker requires an admitted completion processor")
     }
     _ <- Consequence {
       val persistent = MaterialPreparationEntity.persistent
@@ -56,5 +64,5 @@ private[knowledgelake] trait MaterialPreparationRuntime extends Component {
       entitySpace.registerEntity(MaterialPreparationEntity.ownerName, collection)
       ()
     }
-  } yield { _preparation_processor = processor }
+  } yield { _preparation_processor = processor; _preparation_worker = worker }
 }

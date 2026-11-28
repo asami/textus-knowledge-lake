@@ -16,8 +16,9 @@ processing readiness grants neither human approval nor Information admission.
 
 This additive contract supports native registered Materials. Bootstrap catalogs
 and stored-package mode retain their existing read operations. No implicit
-registration, private Workbench storage, OpenClaw worker, processing dispatch,
-retry loop or provider fallback is introduced. An admitted producer completes an
+registration, private Workbench storage, OpenClaw worker, retry loop or provider
+fallback is introduced. The explicit local execution operation below is independent
+of ordinary preparation and reads. An admitted producer completes an
 explicit retained request through the operation below. Qualifying an actual
 capable processor remains separate from exercising that completion contract.
 
@@ -32,6 +33,8 @@ camelCase property names and explicit ordered arrays.
 | --- | --- | --- | --- |
 | `prepareMaterial` | COMMAND | `MaterialPreparationCommand(requestId: string, selection: json)` | `MaterialPreparationResult(preparation: json)` |
 | `getMaterialPreparation` | QUERY | `MaterialPreparationQuery(preparedMaterialId: string)` | `MaterialPreparationResult(preparation: json)` |
+| `runMaterialPreparation` | COMMAND | `MaterialPreparationRunCommand(preparedMaterialId: string, revision: long)` | `MaterialPreparationResult(preparation: json)` |
+| `readPreparedEvidence` | QUERY | `MaterialPreparedEvidenceQuery(preparedMaterialId: string, evidenceRef: string)` | `MaterialOriginalResult` (HTTP PNG) |
 | `completeMaterialPreparation` | COMMAND | `MaterialPreparationCompletionCommand(preparedMaterialId: string, revision: long, completion: json)` | `MaterialPreparationResult(preparation: json)` |
 
 Table 1. Located preparation operations in the existing Material service.
@@ -185,3 +188,101 @@ review are native runtime gates. Producer source revision, accepted public ABI
 and admitted development artifact evidence are required before Workbench adoption.
 Live processing feasibility and report-414 observations retain their separate
 owning qualification conditions.
+
+## Explicit bounded local execution
+
+`runMaterialPreparation` runs the exact pending revision under the configured
+completionSubject. It reuses provider authentication, participant admission,
+native PreparedMaterial read/write, registered Material read, and the caller's
+ordinary workspace grants. It never substitutes the requesting owner or a
+privileged application identity. It reopens the retained registration, owner,
+ProcessingRun, selection and source observation before execution. Currently only
+local referenced originals bind exact bytes safely: `observe_referenced_original`
+provides the registered baseline, complete bytes and actual observation. Managed
+sources without this byte/observation binding fail service-unavailable. The
+existing managed prepare/get/producer-completion contract remains available.
+
+The optional host parameter `material.preparation.worker.configuration` has
+exactly `schema: "textus.material-preparation-worker/1"`, `capability` (a CNCF
+ProcessCapabilityId), and `destinationWorkspace` (an admitted CNCF workspace).
+It requires the existing processor configuration. This parameter grants no
+process, file or native permission. The host must separately admit a fixed
+CNCF process program and the component's process/workspace grants, provisioning
+the bundled `org/simplemodeling/textus/knowledgelake/material/located-preparation-apple-vision.swift`
+as a fixed host command or compiled executable. No client chooses an executable,
+argument, host path, environment, output location or original source.
+
+The process receives zero dynamic arguments and no input/output files, resource
+trees or working-directory selector. Its stdin is UTF-8 JSON with exactly
+`schema: "textus.located-preparation-worker-input/1"`, `mediaType`,
+`originalBase64`, and the ordered exact `locations`. Original bytes are limited
+to 40,000,000, encoded stdin to 56 MiB, stdout to 32 MiB, stderr to 65,536 bytes,
+and execution to 120 seconds; host admission may tighten these bounds. The host
+must also supply finite launch, termination, argument, artifact and work-area
+limits even though the request uses none of those optional facilities. Missing
+or denied capability and malformed/unsuccessful/truncated process results are
+structured nonready outcomes, with no completion or retry.
+
+The bundled macOS implementation uses CoreGraphics/ImageIO and local Vision
+accurate OCR with language correction disabled. Original bytes and rendered
+PNGs remain in memory; it performs no network operation or filesystem write.
+PDF physical page bounds are observed before OCR. PDF intrinsic rotation and
+explicit region rotation jointly orient the rendered page, then normalized
+positive top-left region coordinates select the crop. Raster ImageIO orientation
+is honored before explicit clockwise rotation and crop; multipage raster input
+is rejected. PDF drawing uses the logical page rectangle with getDrawingTransform
+and an explicit bitmap CTM scale, at most two pixels per point. Each image side
+is bounded to 2048 pixels. Empty OCR remains an empty reading array; observed
+readings retain unreviewed Vision confidence, without inventing captions,
+context, geometry, provider run IDs or corrected text.
+
+Stdout is strict JSON with `schema: "textus.located-preparation-worker-output/1"`,
+positive observed `pageCount`, observed `engine` and `profile`, and ordered `units`.
+Each unit has exactly the retained `location`, actual `pngBase64`, and canonical
+`ocrReadings`. The adapter validates all ordered correspondence, physical bounds,
+PNG signature, bounded dimensions and complete Java ImageIO decoding, then maps
+observed evidence into the existing v1 processed completion. The engine/profile
+come from the admitted processor; native ProcessingRun does not become provider
+provenance. Controlled process peers identify themselves as controlled and do
+not qualify Apple or any real source.
+
+Every configured original root is checked with native `file_separate_roots`
+against the derived workspace before any write. A CreateNew attempt resource,
+`preparation-<base64url ProcessingRun UTF-8>.json.attempt.json`, claims the exact
+run before launch. It retains only native preparation/run/revision metadata.
+Concurrent starts and subsequent repeats fail operation-conflict. An interrupted
+or uncertain attempt remains inspectable and cannot silently relaunch. Existing
+pending/unavailable history is never reset; newly admitted processing requires
+a new explicit request. This is the native workspace's ordinary create-only
+conflict contract, with no management hash, extra database or retry loop.
+
+The process output is retained in a separate CreateNew JSON evidence bundle,
+`preparation-<base64url ProcessingRun UTF-8>.json`, containing completion and
+actual PNG/OCR units. The adapter confirms the write by reopening exact text,
+reobserves the source around processing, and calls the existing trusted
+completion with the exact pending revision/run/observation. The final native
+optimistic update retains conflict or uncertain acknowledgement without resend.
+Failure or unknown writes can leave an attempt/bundle with a still-pending native
+record. Public get/same-request prepare reconciles the native committed result;
+no bundle by itself establishes readiness.
+
+Each opaque `lake-prepared:` visual reference binds its exact native run and ordered
+unit index using delimiter-safe Base64URL encoding of the run. No new original
+identity or custody claim is introduced.
+`readPreparedEvidence` first applies the requesting owner's public preparation
+read, including ordinary native/source permission and exact source reobservation.
+It accepts only the canonical reference retained in that ready completion, reopens
+the owning bundle, checks its exact completion and selected location correspondence,
+and decodes the bounded PNG. Missing or mismatched evidence fails structured;
+references are never interpreted as URLs, physical paths or grants. Successful
+reads return `image/png` with private/no-store and nosniff headers.
+
+`MaterialPreparationWorkerSpec` uses scoped deterministic CNCF process peers,
+Given/When/Then and page-order/bounds properties. The public operations spec
+covers local workspace acquisition, normal execution dispatch, no original
+writes, stale/repeated start refusal, fresh native reopening, actual PNG serving,
+foreign/unowned denial, changed original and changed derived evidence. These
+controlled fixtures preserve the explicitly unreviewed 8650/9650 and R-7/R-1
+examples. Native compile, focused/full tests, independent review, packaged
+synthetic Apple capability execution and separate report-414 authorization remain
+required evidence; authoring these specs does not assert those gates passed.

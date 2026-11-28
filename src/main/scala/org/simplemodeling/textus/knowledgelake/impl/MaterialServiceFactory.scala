@@ -31,6 +31,10 @@ import org.simplemodeling.model.datatype.EntityId
 private[knowledgelake] final class MaterialServiceFactory extends KnowledgeLakeComponent.MaterialServiceFactory {
   import KnowledgeLakeComponent.MaterialService.*
   import MaterialServiceFactory.*
+  override def createRunMaterialPreparationActionCall(core: ActionCall.Core, action: MaterialPreparationRunCommand): RunMaterialPreparationActionCall =
+    RunMaterialPreparationCall(core, action)
+  override def createReadPreparedEvidenceActionCall(core: ActionCall.Core, action: MaterialPreparedEvidenceQuery): ReadPreparedEvidenceActionCall =
+    ReadPreparedEvidenceCall(core, action)
   override def createPrepareMaterialActionCall(core: ActionCall.Core, action: MaterialPreparationCommand): PrepareMaterialActionCall =
     PrepareMaterialCall(core, action)
   override def createGetMaterialPreparationActionCall(core: ActionCall.Core, action: MaterialPreparationQuery): GetMaterialPreparationActionCall =
@@ -55,6 +59,105 @@ private[knowledgelake] object MaterialServiceFactory {
   import KnowledgeLakeComponent.MaterialService.*
 
   private trait PreparationSource extends MaterialPreparationSupport {
+    private def _worker: Consequence[MaterialPreparationWorkerConfiguration] = core.component.collect {
+      case runtime: MaterialPreparationRuntime => runtime._material_preparation_worker
+    }.flatten.fold[Consequence[MaterialPreparationWorkerConfiguration]](
+      Consequence.serviceUnavailable("Located preparation worker is unavailable"))(Consequence.success)
+
+    protected final def run_preparation(identity: String, revision: Long): ExecUowM[Json] = for {
+      subject <- exec_from(preparation_subject())
+      processor <- exec_from(preparation_processor.fold[Consequence[MaterialPreparationProcessor]](
+        Consequence.serviceUnavailable("Preparation processor is unavailable"))(Consequence.success))
+      _ <- exec_from(if (subject == processor.completionSubject) Consequence.unit
+        else Consequence.securityPermissionDenied("Caller is not the admitted preparation processor"))
+      loaded <- load_preparation(identity)
+      document = loaded.entity.document
+      _ <- exec_from(if (loaded.revision.value == revision && document.state == MaterialPreparationState.Pending &&
+        document.processingOwner.contains(processor.ownerRef)) Consequence.unit
+        else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("preparation-not-pending-or-stale"))))
+      registrationid <- exec_from(EntityId.parse(document.registrationId))
+      registration <- get_material_registration(registrationid)
+      original = registration.entity
+      _ <- exec_from(if (original.document.status == MaterialRegistrationDocument.Status.Registered &&
+        original.document.location.urn == document.selection.materialRef) Consequence.unit
+        else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("material-registration-changed"))))
+      media <- exec_from(preparation_media(original, document.selection))
+      _ <- exec_from(if (processor.mediaTypes.contains(media)) Consequence.unit
+        else Consequence.serviceUnavailable("Processor media capability is unavailable"))
+      configuration <- exec_from(_local_configuration(core).fold[Consequence[MaterialReferenceStorage]](
+        Consequence.serviceUnavailable("Exact original-byte binding is unavailable for this source"))(Consequence.success))
+      worker <- exec_from(_worker)
+      // Check all admitted source roots, including unused originals, before any derived write.
+      _ <- configuration.bindings.foldLeft(exec_from(Consequence.unit)) { (previous, binding) => for {
+        _ <- previous
+        _ <- file_separate_roots(binding.target, worker.destination)
+      } yield () }
+      path <- exec_from(MaterialPreparationWorker.path(document.processingRunId.get))
+      attemptpath <- exec_from(org.goldenport.cncf.workspace.WorkspaceFilePath.parseC(path.value + ".attempt.json"))
+      previous <- file_read_text(worker.destination, attemptpath, org.goldenport.cncf.workspace.FileReadPolicy(
+        org.goldenport.cncf.resource.ResourceReadLimits(MaterialPreparationWorker.maximumOutputBytes)))
+      _ <- exec_from(if (previous.text.isEmpty) Consequence.unit else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("processing-run-already-attempted"))))
+      observation <- observe_PreparationSource(original, document.selection.resourceId)
+      _ <- exec_from(if (observation == document.sourceObservation) Consequence.unit else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("source-observation-changed"))))
+      observed <- observe_referenced_original(original.document, document.selection.resourceId, configuration)
+      bytes <- exec_from(observed._2.bytes.filter(value => value.size.toLong ==
+        document.sourceObservation.hcursor.get[Long]("byteLength").toOption.getOrElse(-1L) &&
+        MaterialContentIntegrity.compare(Some(observed._1.baseline), Some(value)) == MaterialContentIntegrity.Comparison.Matched &&
+        observed._2.stability != FileSourceStability.Changed).fold[Consequence[Vector[Byte]]](
+          Consequence.resourceInvalid("Original bytes are unavailable or changed"))(Consequence.success))
+      request <- exec_from(MaterialPreparationWorker.requestC(worker, document, media, bytes))
+      // Native CreateNew serializes this exact run across callers and survives uncertain launch/acknowledgement.
+      attempt = Json.obj("schema" -> Json.fromString("textus.located-preparation-attempt/1"),
+        "preparedMaterialId" -> Json.fromString(identity), "revision" -> Json.fromLong(revision),
+        "processingRunId" -> Json.fromString(document.processingRunId.get)).noSpaces
+      claimed <- file_write_text(worker.destination, attemptpath, attempt, org.goldenport.cncf.workspace.FileWriteMode.CreateNew)
+      _ <- exec_from(if (claimed.outcome == org.goldenport.cncf.workspace.FileWriteOutcome.Created) Consequence.unit
+        else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("processing-run-claim-conflict"))))
+      executed <- process_exec(request)
+      bundle <- exec_from(MaterialPreparationWorker.outputC(executed, document, media))
+      // Reobserve before storing derivatives; completion reauthorizes/reobserves once more.
+      current <- observe_PreparationSource(original, document.selection.resourceId)
+      _ <- exec_from(if (current == document.sourceObservation) Consequence.unit else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("source-observation-changed"))))
+      payload = bundle.noSpaces
+      written <- file_write_text(worker.destination, path, payload, org.goldenport.cncf.workspace.FileWriteMode.CreateNew,
+        org.goldenport.cncf.workspace.FileWritePolicy(org.goldenport.cncf.resource.ResourceReadLimits(MaterialPreparationWorker.maximumOutputBytes)))
+      _ <- exec_from(if (written.outcome == org.goldenport.cncf.workspace.FileWriteOutcome.Created) Consequence.unit
+        else Consequence.operationConflict("runMaterialPreparation", Vector(org.goldenport.observation.Descriptor.Facet.Reason("prepared-evidence-create-conflict"))))
+      reopened <- file_read_text(worker.destination, path, org.goldenport.cncf.workspace.FileReadPolicy(
+        org.goldenport.cncf.resource.ResourceReadLimits(MaterialPreparationWorker.maximumOutputBytes)))
+      _ <- exec_from(if (reopened.text.contains(payload)) Consequence.unit
+        else Consequence.resourceInvalid("Prepared evidence storage could not be confirmed"))
+      result <- complete_material_preparation(identity, revision, bundle.hcursor.downField("completion").focus.get)
+    } yield result
+
+    protected final def read_prepared_evidence(identity: String, reference: String): ExecUowM[Vector[Byte]] = for {
+      // Owner read applies ordinary native and exact source authorization and reobservation.
+      _ <- get_material_preparation(identity)
+      loaded <- load_preparation(identity)
+      document = loaded.entity.document
+      _ <- exec_from(if (document.state == MaterialPreparationState.Ready) Consequence.unit
+        else Consequence.resourceNotFound("Prepared evidence is not ready"))
+      worker <- exec_from(_worker)
+      run <- exec_from(document.processingRunId.fold[Consequence[String]](
+        Consequence.resourceInvalid("Prepared processing run is absent"))(Consequence.success))
+      index <- exec_from(document.selection.locations.toVector.indices.find(index =>
+        document.completion.exists(_.units(index).hcursor.get[Vector[String]]("visualReferences").toOption.exists(_.contains(reference)))).fold[Consequence[Int]](
+          Consequence.resourceNotFound("Prepared evidence reference was not found"))(Consequence.success))
+      _ <- exec_from(if (MaterialPreparationWorker.reference(run, index) == reference) Consequence.unit
+        else Consequence.resourceNotFound("Prepared evidence reference is not canonical for this run and location"))
+      path <- exec_from(MaterialPreparationWorker.path(run))
+      stored <- file_read_text(worker.destination, path, org.goldenport.cncf.workspace.FileReadPolicy(
+        org.goldenport.cncf.resource.ResourceReadLimits(MaterialPreparationWorker.maximumOutputBytes)))
+      bundle <- exec_from(stored.text.flatMap(parser.parse(_).toOption).filter(value =>
+        document.completion.exists(result => value.hcursor.downField("completion").focus.contains(result.json)))
+        .fold[Consequence[Json]](Consequence.resourceInvalid("Prepared evidence is missing or changed"))(Consequence.success))
+      text <- exec_from(bundle.hcursor.get[Vector[Json]]("units").toOption.flatMap(_.lift(index)).filter(value =>
+        value.hcursor.downField("location").focus.contains(document.selection.locations.toVector(index).json))
+        .flatMap(_.hcursor.get[String]("pngBase64").toOption).fold[Consequence[String]](
+          Consequence.resourceInvalid("Prepared PNG is missing"))(Consequence.success))
+      bytes <- exec_from(MaterialPreparationWorker.pngC(text))
+    } yield bytes
+
     protected def observe_PreparationSource(record: MaterialRegistrationRecord, resourceId: String): ExecUowM[Json] = for {
       original <- exec_from(record.document.contribution.originals.find(_.resourceId == resourceId)
         .fold[Consequence[MaterialOriginalContribution]](Consequence.resourceNotFound("Material original was not found"))(Consequence.success))
@@ -83,6 +186,25 @@ private[knowledgelake] object MaterialServiceFactory {
       } yield json
     } yield Json.obj("mediaType" -> Json.fromString(original.mediaType), "byteLength" -> Json.fromLong(original.byteLength),
       "observation" -> evidence)
+  }
+  private final case class RunMaterialPreparationCall(core: ActionCall.Core, override val action: MaterialPreparationRunCommand)
+      extends RunMaterialPreparationActionCall with PreparationSource {
+    protected def build_Program: ExecUowM[OperationResponse] = for {
+      _ <- exec_from(_registration_mode(core))
+      query <- exec_from(dto.MaterialPreparationRunCommand.createC(action.request.toRecord))
+      result <- run_preparation(query.preparedMaterialId, query.revision)
+    } yield OperationResponse.Json(result)
+  }
+  private final case class ReadPreparedEvidenceCall(core: ActionCall.Core, override val action: MaterialPreparedEvidenceQuery)
+      extends ReadPreparedEvidenceActionCall with PreparationSource {
+    protected def build_Program: ExecUowM[OperationResponse] = for {
+      _ <- exec_from(_registration_mode(core))
+      query <- exec_from(dto.MaterialPreparedEvidenceQuery.createC(action.request.toRecord))
+      bytes <- read_prepared_evidence(query.preparedMaterialId, query.evidenceRef)
+      binary = BinaryBag.Instance(Bag.Instance(BagBackend.InMemory(bytes.toArray)))
+    } yield OperationResponse.Http(HttpResponse.Binary(HttpStatus.Ok, ContentType(MimeType("image/png"), None), binary,
+      Record.data("Cache-Control" -> "private, no-store", "X-Content-Type-Options" -> "nosniff",
+        "Content-Disposition" -> "attachment; filename=\"prepared.png\"")))
   }
   private final case class PrepareMaterialCall(core: ActionCall.Core, override val action: MaterialPreparationCommand)
       extends PrepareMaterialActionCall with PreparationSource {

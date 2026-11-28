@@ -22,7 +22,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     if (subject.isProviderAuthenticated) Consequence.success(subject.subjectId)
     else Consequence.securityAuthenticationRequired("Material preparation requires provider authentication")
   }
-  private def _processor: Option[MaterialPreparationProcessor] = core.component.collect {
+  protected final def preparation_processor: Option[MaterialPreparationProcessor] = core.component.collect {
     case runtime: MaterialPreparationRuntime => runtime._material_preparation_processor
   }.flatten
   private def _conflict[A](reason: String): Consequence[A] = Consequence.operationConflict("materialPreparation",
@@ -31,7 +31,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     if (identity.collection == MaterialPreparationEntity.collectionId) Consequence.success(identity)
     else Consequence.argumentInvalid("Invalid PreparedMaterial identity")
   }
-  private def _load(value: String): ExecUowM[EntitySnapshot[MaterialPreparationRecord]] = {
+  protected final def load_preparation(value: String): ExecUowM[EntitySnapshot[MaterialPreparationRecord]] = {
     given EntityPersistent[MaterialPreparationRecord] = MaterialPreparationEntity.persistent
     for {
       identity <- exec_from(_identity(value))
@@ -39,7 +39,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
       snapshot <- entity_load_snapshot[MaterialPreparationRecord](identity)
     } yield snapshot
   }
-  private def _media(record: MaterialRegistrationRecord, selection: MaterialPreparationSelection): Consequence[String] =
+  protected final def preparation_media(record: MaterialRegistrationRecord, selection: MaterialPreparationSelection): Consequence[String] =
     record.document.contribution.originals.find(_.resourceId == selection.resourceId)
       .fold[Consequence[String]](Consequence.resourceNotFound("Material original was not found")) { original =>
         if (!MaterialPreparation.mediaTypes(original.mediaType)) Consequence.argumentInvalid("Unsupported preparation media type")
@@ -56,9 +56,9 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
       identity <- exec_from(MaterialPreparationEntity.correlationC(subject, requestId))
       admitted <- exec_from(MaterialPreparation.selectionC(selection))
       original <- get_registered_material(admitted.materialRef)
-      media <- exec_from(_media(original, admitted))
+      media <- exec_from(preparation_media(original, admitted))
       observation <- observe_PreparationSource(original, admitted.resourceId)
-      processor = _processor.filter(_.mediaTypes.contains(media)).filter(_ =>
+      processor = preparation_processor.filter(_.mediaTypes.contains(media)).filter(_ =>
         observation.hcursor.downField("observation").get[String]("retrievalState").toOption.contains("available") ||
           observation.hcursor.downField("observation").get[String]("contentState").toOption.contains("matched"))
       run = processor.map(_ => entity_id(MaterialPreparationEntity.runCollectionId, "knowledge-lake.processing-run").value)
@@ -66,7 +66,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
         processor.map(_.ownerRef), run, None)
       _ <- use_component_application_datastore()
       claimed <- entity_claim_or_load[MaterialPreparationDraft, MaterialPreparationRecord](MaterialPreparationDraft(identity, document))
-      loaded <- _load(claimed.id.value)
+      loaded <- load_preparation(claimed.id.value)
       _ <- exec_from(if (loaded.entity.document.owner == subject && loaded.entity.document.selection == admitted &&
         loaded.entity.document.registrationId == original.id.value) Consequence.unit else _conflict("request-selection-conflict"))
       _ <- exec_from(if (loaded.entity.document.sourceObservation == observation) Consequence.unit else _conflict("source-observation-changed"))
@@ -75,13 +75,13 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
 
   protected final def get_material_preparation(preparedMaterialId: String): ExecUowM[Json] = for {
     subject <- exec_from(preparation_subject())
-    loaded <- _load(preparedMaterialId)
+    loaded <- load_preparation(preparedMaterialId)
     document = loaded.entity.document
     _ <- exec_from(if (document.owner == subject) Consequence.unit
       else Consequence.securityPermissionDenied("PreparedMaterial belongs to another caller"))
     original <- get_registered_material(document.selection.materialRef)
     _ <- exec_from(if (original.id.value == document.registrationId) Consequence.unit else _conflict("material-registration-changed"))
-    _ <- exec_from(_media(original, document.selection))
+    _ <- exec_from(preparation_media(original, document.selection))
     observation <- observe_PreparationSource(original, document.selection.resourceId)
     _ <- exec_from(if (observation == document.sourceObservation) Consequence.unit else _conflict("source-observation-changed"))
   } yield preparation_projection(loaded)
@@ -90,11 +90,11 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
     given EntityPersistent[MaterialPreparationRecord] = MaterialPreparationEntity.persistent
     for {
       subject <- exec_from(preparation_subject())
-      processor <- exec_from(_processor.fold[Consequence[MaterialPreparationProcessor]](
+      processor <- exec_from(preparation_processor.fold[Consequence[MaterialPreparationProcessor]](
         Consequence.serviceUnavailable("Material preparation completion owner is unavailable"))(Consequence.success))
       _ <- exec_from(if (processor.completionSubject == subject) Consequence.unit
         else Consequence.securityPermissionDenied("Caller is not the admitted preparation completion owner"))
-      loaded <- _load(preparedMaterialId)
+      loaded <- load_preparation(preparedMaterialId)
       document = loaded.entity.document
       _ <- exec_from(if (revision == loaded.revision.value && document.state == MaterialPreparationState.Pending &&
         document.processingOwner.contains(processor.ownerRef)) Consequence.unit else _conflict("preparation-not-pending-or-stale"))
@@ -103,7 +103,7 @@ private[knowledgelake] trait MaterialPreparationSupport extends MaterialRegistra
       _ <- exec_from(if (original.entity.document.location.urn == document.selection.materialRef &&
         original.entity.document.status == MaterialRegistrationDocument.Status.Registered) Consequence.unit
         else _conflict("material-registration-changed"))
-      media <- exec_from(_media(original.entity, document.selection))
+      media <- exec_from(preparation_media(original.entity, document.selection))
       observation <- observe_PreparationSource(original.entity, document.selection.resourceId)
       _ <- exec_from(if (observation == document.sourceObservation) Consequence.unit else _conflict("source-observation-changed"))
       result <- exec_from(MaterialPreparation.completionC(completion, document, media))

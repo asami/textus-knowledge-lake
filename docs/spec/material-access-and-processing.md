@@ -10,8 +10,13 @@ explicit ordered page/region requests, durable PreparedMaterial and native
 ProcessingRun correlation, trusted owner completion and public reopening to the
 existing Material service and CNCF Entity datastore. Absent processing capability
 and unverified sources remain unavailable; admitted requests remain pending until
-validated producer evidence is durably completed. This owner-completion binding
-performs no OpenClaw dispatch and does not qualify a live capable provider.
+validated producer evidence is durably completed. The additive explicit `runMaterialPreparation` operation binds an admitted local
+CNCF capability to exact registered original bytes, ordered rendered/OCR evidence,
+a separated create-only derived workspace and the existing trusted completion.
+`readPreparedEvidence` resolves only owner-authorized retained ready PNG references
+and validates their native run, ordered location and retained bundle correspondence. Ordinary preparation/reads perform no
+processing dispatch. This binding performs no OpenClaw dispatch and does not
+qualify a live capable provider.
 Existing registration, ordinary reads and Workbench interpretation boundaries
 remain as described below.
 

@@ -72,6 +72,18 @@
         "input" : "MaterialPreparationCompletionCommand",
         "output" : "MaterialPreparationResult"
       }, {
+        "service" : "Material",
+        "name" : "runMaterialPreparation",
+        "kind" : "COMMAND",
+        "input" : "MaterialPreparationRunCommand",
+        "output" : "MaterialPreparationResult"
+      }, {
+        "service" : "Material",
+        "name" : "readPreparedEvidence",
+        "kind" : "QUERY",
+        "input" : "MaterialPreparedEvidenceQuery",
+        "output" : "MaterialOriginalResult"
+      }, {
         "service" : "MaterialDelivery",
         "name" : "getDestination",
         "kind" : "QUERY",
@@ -337,6 +349,34 @@
         }, {
           "name" : "completion",
           "type" : "json",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "MaterialPreparationRunCommand",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "preparedMaterialId",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "revision",
+          "type" : "long",
+          "multiplicity" : "1",
+          "required" : true
+        } ]
+      }, {
+        "name" : "MaterialPreparedEvidenceQuery",
+        "kind" : "value",
+        "fields" : [ {
+          "name" : "preparedMaterialId",
+          "type" : "string",
+          "multiplicity" : "1",
+          "required" : true
+        }, {
+          "name" : "evidenceRef",
+          "type" : "string",
           "multiplicity" : "1",
           "required" : true
         } ]
