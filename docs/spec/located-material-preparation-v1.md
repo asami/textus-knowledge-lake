@@ -238,8 +238,12 @@ context, geometry, provider run IDs or corrected text.
 
 Stdout is strict JSON with `schema: "textus.located-preparation-worker-output/1"`,
 positive observed `pageCount`, observed `engine` and `profile`, and ordered `units`.
-Each unit has exactly the retained `location`, actual `pngBase64`, and canonical
-`ocrReadings`. The adapter validates all ordered correspondence, physical bounds,
+Each unit has exactly `location`, actual `pngBase64`, and canonical `ocrReadings`.
+For the worker echo only, the adapter compares each region coordinate as an exact,
+finite Double, allowing equivalent JSON decimal spellings without tolerance or
+string coercion. All other location fields and the exact member sets must match.
+The completion and evidence bundle retain the originally admitted location, in
+selection order. The adapter validates all ordered correspondence, physical bounds,
 PNG signature, bounded dimensions and complete Java ImageIO decoding, then maps
 observed evidence into the existing v1 processed completion. The engine/profile
 come from the admitted processor; native ProcessingRun does not become provider

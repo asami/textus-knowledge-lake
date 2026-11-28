@@ -78,6 +78,45 @@ final class MaterialPreparationWorkerSpec extends AnyWordSpec with Matchers with
       Test.check(Test.Parameters.default.withMinSuccessfulTests(60), property).passed shouldBe true
     }
 
+    "accept equivalent worker decimals while retaining canonical locations and rejecting changed evidence" in {
+      Given("an admitted region and a Swift-style decimal reserialization on all four axes")
+      val canonical = io.circe.parser.parse("""{"x":0.07,"y":0.07,"width":0.07,"height":0.07,"origin":"top-left","rotation":90}""").toOption.get
+      val echoed = io.circe.parser.parse("""{"x":0.070000000000000007,"y":0.070000000000000007,"width":0.070000000000000007,"height":0.070000000000000007,"origin":"top-left","rotation":90}""").toOption.get
+      val selected = selection("urn:material:controlled").mapObject(_.add("locations", Json.arr(
+        location("first", 1).mapObject(_.add("region", canonical)), location("second", 1))))
+      val document = MaterialPreparationDocument("owner", "request", "registration", MaterialPreparation.selectionC(selected).TAKE,
+        Json.obj("mediaType" -> Json.fromString("application/pdf")), Some(processorOwner), Some("controlled-run"), None)
+      val locations = document.selection.locations.toVector.map(_.json)
+      val observed = locations.updated(0, locations.head.mapObject(_.add("region", echoed)))
+      def _output_(values: Vector[Json]): org.goldenport.Consequence[Json] = {
+        val bytes = workerOutput(values, 1).noSpaces.getBytes(StandardCharsets.UTF_8).toVector
+        val result = _result(document, 1).copy(stdout = ProcessExecutionCapture(bytes, bytes.size.toLong, false))
+        MaterialPreparationWorker.outputC(result, document, "application/pdf")
+      }
+      When("the controlled worker returns equivalent decimals")
+      val output = _output_(observed).TAKE
+      Then("both completion and bundle retain the admitted ordered locations")
+      Vector(output.hcursor.downField("completion"), output.hcursor).foreach { cursor =>
+        cursor.get[Vector[Json]]("units").toOption.get.flatMap(_.hcursor.downField("location").focus) shouldBe locations
+      }
+      When("the worker changes a coordinate, metadata, or location structure")
+      val changedregions = Vector(
+        echoed.mapObject(_.add("x", Json.fromDoubleOrNull(0.071))),
+        echoed.mapObject(_.add("y", Json.fromString("0.07"))),
+        echoed.mapObject(_.remove("width")), echoed.mapObject(_.add("extra", Json.True)),
+        echoed.mapObject(_.add("origin", Json.fromString("bottom-left"))),
+        echoed.mapObject(_.add("rotation", Json.fromInt(0))))
+      val changedlocations = changedregions.map(region => observed.head.mapObject(_.add("region", region))) ++ Vector(
+        observed.head.mapObject(_.add("unitId", Json.fromString("other"))),
+        observed.head.mapObject(_.add("page", Json.fromInt(2))),
+        observed.head.mapObject(_.add("pageLabel", Json.fromString("other"))),
+        observed.head.mapObject(_.add("kind", Json.fromString("page"))),
+        observed.head.mapObject(_.add("extra", Json.True)), observed.head.mapObject(_.remove("region")))
+      Then("each mismatch is rejected")
+      changedlocations.foreach(value => _output_(observed.updated(0, value)).isFaillure shouldBe true)
+      _output_(observed.reverse).isFaillure shouldBe true
+    }
+
     "retain nonready outcomes for every uncertain or malformed process result" in {
       Given("a controlled valid retained request and portable process receipt")
       val document = _document(Vector(1))

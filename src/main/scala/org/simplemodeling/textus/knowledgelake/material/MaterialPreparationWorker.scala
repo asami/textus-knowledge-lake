@@ -62,6 +62,31 @@ private[knowledgelake] object MaterialPreparationWorker {
     }
   }.toOption.flatten.fold[Consequence[Vector[Byte]]](
     Consequence.resourceInvalid("Invalid prepared PNG evidence"))(Consequence.success)
+  private def _location_matches(actual: Json, expected: Json): Boolean = {
+    val coordinates = Vector("x", "y", "width", "height")
+    (actual.asObject, expected.asObject) match {
+      case (Some(left), Some(right)) if left.remove("region") == right.remove("region") =>
+        (left("region"), right("region")) match {
+          case (None, None) => true
+          case (Some(a), Some(b)) =>
+            (a.asObject, b.asObject) match {
+              case (Some(ar), Some(br)) if ar.keys.toSet == Set("x", "y", "width", "height", "origin", "rotation") &&
+                br.keys.toSet == ar.keys.toSet && coordinates.foldLeft(ar)((obj, key) => obj.remove(key)) ==
+                  coordinates.foldLeft(br)((obj, key) => obj.remove(key)) =>
+                coordinates.forall { key =>
+                  val values = for {
+                    x <- ar(key).flatMap(_.asNumber).map(_.toDouble).filter(java.lang.Double.isFinite)
+                    y <- br(key).flatMap(_.asNumber).map(_.toDouble).filter(java.lang.Double.isFinite)
+                  } yield x == y
+                  values.contains(true)
+                }
+              case _ => false
+            }
+          case _ => false
+        }
+      case _ => false
+    }
+  }
   def outputC(result: ProcessExecutionResult, document: MaterialPreparationDocument, mediaType: String): Consequence[Json] = {
     val parsed = for {
       _ <- Option.when(result.termination == ProcessExecutionTermination.Exited(0) && !result.stdout.truncated &&
@@ -75,19 +100,22 @@ private[knowledgelake] object MaterialPreparationWorker {
       units <- json.hcursor.get[Vector[Json]]("units").toOption
       _ <- Option.when(units.size == document.selection.locations.length && units.zip(document.selection.locations.toVector).forall {
         case (unit, location) => unit.asObject.exists(_.keys.toSet == Set("location", "pngBase64", "ocrReadings")) &&
-          unit.hcursor.downField("location").focus.contains(location.json) &&
+          unit.hcursor.downField("location").focus.exists(_location_matches(_, location.json)) &&
           unit.hcursor.get[String]("pngBase64").toOption.exists(pngC(_).isSuccess)
       })(())
       run <- document.processingRunId
+      canonicalunits = units.zip(document.selection.locations.toVector).map { case (unit, location) =>
+        unit.mapObject(_.add("location", location.json))
+      }
       completion = Json.obj("state" -> Json.fromString("ready"), "kind" -> Json.fromString("processed"),
         "processingRunId" -> Json.fromString(run), "sourceObservation" -> document.sourceObservation,
         "pageCount" -> Json.fromInt(count), "provenance" -> Json.obj("engine" -> Json.fromString(engine), "profile" -> Json.fromString(profile)),
-        "units" -> Json.fromValues(units.zipWithIndex.map { case (unit, index) => Json.obj(
+        "units" -> Json.fromValues(canonicalunits.zipWithIndex.map { case (unit, index) => Json.obj(
           "location" -> unit.hcursor.downField("location").focus.get,
           "visualReferences" -> Json.arr(Json.fromString(reference(run, index))), "derivedReferences" -> Json.arr(),
           "ocrReadings" -> unit.hcursor.downField("ocrReadings").focus.getOrElse(Json.Null)) }))
       _ <- MaterialPreparation.completionC(completion, document, mediaType).toOption
-    } yield Json.obj("completion" -> completion, "units" -> json.hcursor.downField("units").focus.get)
+    } yield Json.obj("completion" -> completion, "units" -> Json.fromValues(canonicalunits))
     parsed.fold[Consequence[Json]](Consequence.resourceInvalid("Preparation worker did not return valid bounded observed evidence"))(Consequence.success)
   }
 }
