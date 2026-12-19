@@ -140,7 +140,9 @@ final class MaterialReferenceOperationSpec extends AnyWordSpec with Matchers wit
           session.component.operationDefinitions.map(_.name).toSet shouldBe Set("searchMaterials", "getMaterial", "readOriginal",
             "createMaterialRegistration", "getMaterialRegistration", "materializeMaterial",
             "getDestination", "prepare", "findForRequest", "get", "uploadOriginal", "finalize",
-            "prepareOriginalTransfer", "confirmOriginalTransfer", "reconcile")
+            "prepareOriginalTransfer", "confirmOriginalTransfer", "reconcile",
+            "prepareMaterial", "getMaterialPreparation", "completeMaterialPreparation",
+            "runMaterialPreparation", "readPreparedEvidence")
           session.component.factoryOption should not be empty
           session.component.materialCatalog should not be empty
         }

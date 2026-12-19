@@ -70,6 +70,52 @@ These are logical camelCase field names. Default native JSON Server projection
 uses `material_ref`, `has_more`, `resource_id`, `media_type`, `byte_length` in
 responses; request selectors remain `materialRef` and `resourceId`.
 
+## Located preparation
+
+The existing authenticated-only Material service additionally exposes
+`prepareMaterial(requestId, selection: json)`,
+`getMaterialPreparation(preparedMaterialId)` and
+`completeMaterialPreparation(preparedMaterialId, revision, completion: json)`.
+Each returns `MaterialPreparationResult(preparation: json)`. The versioned
+selection schema `textus.located-material-selection/1` contains exact opaque
+`materialRef`, `resourceId` and a nonempty ordered `locations` array. Locations
+retain unitId, kind, one-based physical page, optional pageLabel and normalized
+left/top region with origin top-left and explicit rendering rotation. Raster
+pages must be one. PDF upper bounds are checked against actual producer
+completion pageCount before readiness.
+
+The result schema `textus.located-material-preparation/1` retains native
+preparedMaterialId, revision, requestId, selection, sourceObservation, state and
+ready. One caller/request ID uses native claim-or-load: exact intent reopens;
+changed selection/source conflicts. Original reads use the actual caller's
+normal Lake/CNCF authorization. Unavailable capability or unverified source
+returns durable unavailable without a processing run. A host-admitted completion
+contract returns pending with a native processingRunId and processingOwner;
+this records no claim of actual engine execution. Public get rechecks the exact
+original and refuses changed/unavailable sources without modifying the result.
+
+Completion separately requires the host-bound authenticated completionSubject
+from `material.preparation.configuration`, ordinary native read/write permission,
+original access and the exact pending revision, run and source observation.
+Only validated processed evidence with actual pageCount and exact ordered
+location correspondence can become ready. Its units preserve observed
+visual/derived references, caption/context, original OCR readings and uncertainty;
+unknown engine/profile/provider-run provenance remains absent. Imported analysis,
+raw inspection and preview stay distinguishable from processing readiness.
+A generic requesting client cannot promote readiness without that separately
+admitted processing authority. No original bytes are written or source/provider
+permissions installed. Reading never starts processing.
+
+The strict host configuration has schema
+`textus.material-preparation-processor/1`, ownerRef, completionSubject and a
+nonempty distinct mediaTypes array. It authorizes completion identity only;
+native entity permissions and source access remain separately provisioned.
+This contract is available in registered mode. See
+`docs/spec/located-material-preparation-v1.md` in the source checkout for full
+JSON fields, bounds, lifecycle and structured outcomes. Controlled producer
+specifications do not establish a live capable provider or report-414 evidence.
+Actual runtime validation and independent review must precede adoption.
+
 ## Ownership and safety
 
 The default `material.reference.mode` is `bootstrap`. Its initial catalog is

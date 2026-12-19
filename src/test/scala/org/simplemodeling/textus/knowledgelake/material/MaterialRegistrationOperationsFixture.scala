@@ -20,7 +20,8 @@ import org.simplemodeling.textus.knowledgelake.KnowledgeLakeComponent
  *
  * @since   Oct. 22, 2026
  *  version Oct. 25, 2026
- * @version Nov.  6, 2026
+ *  version Nov.  6, 2026
+ * @version Nov. 27, 2026
  */
 private[material] object MaterialRegistrationOperationsFixture {
   import MaterialRegistrationPersistenceFixture.{Database, PhysicalState, principal, foreign, lake, logicalParent, binding}
@@ -156,7 +157,12 @@ private[material] object MaterialRegistrationOperationsFixture {
   /** Records actual request bytes and a fresh JDBC snapshot before every synthetic provider effect. */
   final class HttpPeer(database: Database, fault: Option[Fault] = None,
     sourceStat: Option[Json] = None, sourceContent: Option[HttpResponse] = None,
-    storageRoot: Option[String] = None) extends HttpDriver {
+    storageRoot: Option[String] = None, originalBodies: Map[String, Vector[Byte]] = sources,
+    sourceMediaType: String = "image/png", observedVersion: Option[String] = None) extends HttpDriver {
+    private val _original_bodies = originalBodies
+    private val _source_media_type = sourceMediaType
+    private var _observed_version = observedVersion
+    def setObservedVersion(version: Option[String]): Unit = { _observed_version = version }
     private var _effects = Vector.empty[Effect]
     private var _confirmed = Vector.empty[Confirmed]
     private var _pending = Map.empty[String, (String, String, String)]
@@ -176,10 +182,11 @@ private[material] object MaterialRegistrationOperationsFixture {
         if (file.collection) None else Some(fault.flatMap(_.length).getOrElse(file.bytes.size.toLong)))
       val root = fault.flatMap(_.root).getOrElse(_storage_root)
       val rooted = root.fold(base)(value => replace(base, "driveId", Json.fromString(value)))
-      if (file.collection || fault.exists(_.omitDigest)) rooted
+      val versioned = _observed_version.fold(rooted)(value => replace(rooted, "version", Json.fromString(value)))
+      if (file.collection || fault.exists(_.omitDigest)) versioned
       else {
         val digest = fault.flatMap(_.digest).getOrElse(sha256(file.bytes))
-        replace(rooted, "sha256Checksum", Json.fromString(digest))
+        replace(versioned, "sha256Checksum", Json.fromString(digest))
       }
     }
     private var _mobile_uploads = Vector.empty[String]
@@ -211,12 +218,14 @@ private[material] object MaterialRegistrationOperationsFixture {
         MaterialReferenceFixture.jsonResponse(_storage_root.fold(value)(root => replace(value, "driveId", Json.fromString(root))))
       }
       val media = path == mediaUrl(key)
-      val bytes = sources.get(key).orElse(_confirmed.find(_.key == key).map(_.bytes))
+      val bytes = _original_bodies.get(key).orElse(_confirmed.find(_.key == key).map(_.bytes))
         .getOrElse(throw new AssertionError("Unexpected source or persisted key"))
       _effect("GET", path, headers, None, if (media) bytes else Vector.empty) {
-        if (sources.contains(key)) {
-          if (media) _source_content.getOrElse(MaterialReferenceFixture.mediaResponse(content = bytes))
-          else if (path == statUrl(key)) MaterialReferenceFixture.jsonResponse(_source_stat.getOrElse(sourceMetadata(key)))
+        if (_original_bodies.contains(key)) {
+          if (media) _source_content.getOrElse(MaterialReferenceFixture.mediaResponse(mediaType = _source_media_type, content = bytes))
+          else if (path == statUrl(key)) MaterialReferenceFixture.jsonResponse(_source_stat.getOrElse(
+            _observed_version.fold(metadata(key, sourceParent, "source-private-display", _source_media_type, Some(bytes.size.toLong)))(value =>
+              replace(metadata(key, sourceParent, "source-private-display", _source_media_type, Some(bytes.size.toLong)), "version", Json.fromString(value)))))
           else throw new AssertionError("Unexpected source GET")
         } else {
           val file = _confirmed.find(_.key == key).get
