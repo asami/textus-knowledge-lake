@@ -141,7 +141,7 @@ object Esa63LiveDriveRuntime {
       // actual component is added. No local subject, fallback privilege or test clock.
       val assembly = fixture.resolve("assembly.json")
       _write(assembly, Json.obj("subsystem" -> _string("ESA63Live"), "components" -> Json.arr(Json.obj(
-        "namespace" -> _string("org.simplemodeling.textus"), "id" -> _string("KnowledgeLake"), "version" -> _string("0.1.1-SNAPSHOT"))),
+        "namespace" -> _string("org.simplemodeling.textus"), "id" -> _string("KnowledgeLake"), "version" -> _string("0.1.1"))),
         "subsystemCapabilities" -> Json.obj("providers" -> Json.arr(Json.obj("name" -> _string("esa63-native-host"),
           "component" -> _string(id.name), "provides" -> Json.arr(_string("datastore.optimistic-concurrency@1"),
             _string("datastore.persistent@1"), _string("datastore.transactional@1"), _string("user-context.current@1"))))),

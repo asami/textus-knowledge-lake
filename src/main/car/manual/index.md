@@ -1,7 +1,7 @@
 # Knowledge Lake reference manual
 
 Component: `org.simplemodeling.textus.KnowledgeLake`\
-Version: `0.1.1-SNAPSHOT`
+Version: `0.1.1`
 
 See the [user guide](user-guide.md),
 Material reference v1 (`docs/spec/material-reference-v1.md`) and
